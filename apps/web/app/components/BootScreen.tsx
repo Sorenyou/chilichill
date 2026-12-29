@@ -1,13 +1,13 @@
 'use client';
 
-import { drawNpc } from '@chili/ui';
+import { MascotSprite } from './MascotSprite';
 
 export function BootScreen() {
   return (
     <div className="boot">
-      <div className="boot-logo">ChiliChill<small>巡演日记</small></div>
+      <MascotSprite size={44} />
+      <div className="boot-logo">CHILICHILL</div>
       <div className="boot-bar"><i /></div>
-      <canvas className="boot-npc npc" ref={(c) => { if (c) drawNpc(c); }} width={46} height={46} />
       <div className="boot-tip">正在加载巡演数据…</div>
     </div>
   );

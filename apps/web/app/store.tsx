@@ -2,7 +2,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Message, ReactionType, Station, User } from '@chili/shared';
-import { listStations, listMessages, listMessagesForStations, listAllPublicMessages, createMessage, listAllMessages, listMessageById, listMessagesByAuthor, listMessagesByIds, listUsers, toggleMessageReaction } from '@chili/db';
+import {
+  listStations,
+  listMessages,
+  listMessagesForStations,
+  listAllPublicMessages,
+  createMessage,
+  listAllMessages,
+  listMessageById,
+  listMessagesByAuthor,
+  listMessagesByIds,
+  listUsers,
+  toggleMessageReaction,
+} from '@chili/db';
 
 export type Screen = 'map' | 'wall' | 'admin';
 export type WallMode = 'city' | 'all';
@@ -19,6 +31,7 @@ export interface SubmitMessageInput {
   mood: string;
   rating: number;
   cityTag: string;
+  stationId?: string;
   image?: string;
   images?: string[];
   imageThumbs?: string[];
@@ -36,6 +49,10 @@ interface AppContextValue {
   curStation: Station | null;
   curCityStations: Station[];
   curSwitchStations: Station[];
+  selectedCity: string | null;
+  selectedShowId: string | null;
+  selectCityGroup: (cityName: string | null, showId?: string | null) => void;
+  selectShow: (showId: string | null) => void;
   openWall: (s: Station) => void;
   openCityWall: (s: Station, cityStations: Station[], switchStations?: Station[]) => void;
   backToMap: () => void;
@@ -151,12 +168,14 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
   const [curStation, setCurStation] = useState<Station | null>(null);
   const [curCityStations, setCurCityStations] = useState<Station[]>([]);
   const [curSwitchStations, setCurSwitchStations] = useState<Station[]>([]);
+  const [selectedCity, setSelectedCity] = useState<string | null>(null);
+  const [selectedShowId, setSelectedShowId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesNextOffset, setMessagesNextOffset] = useState<number | null>(0);
   const [messagesHasMore, setMessagesHasMore] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesLoadingMore, setMessagesLoadingMore] = useState(false);
-  const [wallMode, setWallMode] = useState<WallMode>('city');
+  const [wallMode, setWallMode] = useState<WallMode>('all');
   const [authorView, setAuthorView] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [sortNew, setSortNew] = useState(true);
@@ -188,31 +207,45 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
   const showToast = useCallback((t: string) => {
     setToast(t);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(''), 1600);
+    toastTimer.current = setTimeout(() => setToast(''), 1800);
   }, []);
 
   const refreshStations = useCallback(async () => {
     const s = await listStations();
     setStations(s);
     setCurStation((prev) => (prev ? s.find((x) => x.id === prev.id) ?? null : null));
-    setCurCityStations((prev) => prev.length ? s.filter((station) => prev.some((item) => item.id === station.id)) : []);
-    setCurSwitchStations((prev) => prev.length ? s.filter((station) => prev.some((item) => item.id === station.id)) : []);
+    setCurCityStations((prev) => (prev.length ? s.filter((station) => prev.some((item) => item.id === station.id)) : []));
+    setCurSwitchStations((prev) => (prev.length ? s.filter((station) => prev.some((item) => item.id === station.id)) : []));
   }, []);
 
   const fetchMessagesPage = useCallback(async (offset: number, append: boolean) => {
-    const opts = { visitorId: visitorId || undefined, limit: MESSAGE_PAGE_SIZE, offset, order: sortNew ? 'desc' as const : 'asc' as const };
-    if (wallMode !== 'all' && !curStation) {
+    const opts = {
+      visitorId: visitorId || undefined,
+      limit: MESSAGE_PAGE_SIZE,
+      offset,
+      order: sortNew ? ('desc' as const) : ('asc' as const),
+    };
+    if (wallMode !== 'all' && !curStation && curCityStations.length === 0) {
       setMessages([]);
       setMessagesNextOffset(null);
       setMessagesHasMore(false);
       return;
     }
-    const stationIds = curStation ? (curCityStations.length ? curCityStations.map((station) => station.id) : [curStation.id]) : [];
-    const page = wallMode === 'all'
-      ? await listAllPublicMessages(opts)
-      : stationIds.length > 1
+
+    let page;
+    if (wallMode === 'all') {
+      page = await listAllPublicMessages(opts);
+    } else if (selectedShowId) {
+      page = await listMessages(selectedShowId, opts);
+    } else {
+      const stationIds = curCityStations.length
+        ? curCityStations.map((station) => station.id)
+        : (curStation ? [curStation.id] : []);
+      page = stationIds.length > 1
         ? await listMessagesForStations(stationIds, opts)
         : await listMessages(stationIds[0], opts);
+    }
+
     setMessages((current) => {
       if (!append) return page.items;
       const seen = new Set(current.map((message) => message.id));
@@ -220,7 +253,7 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
     });
     setMessagesNextOffset(page.nextOffset);
     setMessagesHasMore(page.hasMore);
-  }, [curStation, curCityStations, sortNew, visitorId, wallMode]);
+  }, [curStation, curCityStations, selectedShowId, sortNew, visitorId, wallMode]);
 
   const refreshMessages = useCallback(async () => {
     setMessagesLoading(true);
@@ -245,9 +278,9 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
   const loadMoreRef = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => { loadMoreRef.current = loadMoreMessages; });
 
-  // boot
+  // snappy boot
   useEffect(() => {
-    const t = setTimeout(() => setBooted(true), 2200);
+    const t = setTimeout(() => setBooted(true), 820);
     setVisitorId(getVisitorId());
     setFootprintStationIds(getFootprintStationIds());
     return () => clearTimeout(t);
@@ -256,33 +289,102 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
   // load stations
   useEffect(() => { refreshStations(); }, [refreshStations]);
 
-  // load messages when entering a wall
-  useEffect(() => { if (authorView) return; if (curStation || wallMode === 'all') refreshMessages(); }, [curStation, wallMode, sortNew, authorView, refreshMessages]);
+  // load messages whenever active scope or sort changes
+  useEffect(() => {
+    if (authorView) return;
+    if (curStation || curCityStations.length > 0 || wallMode === 'all') {
+      refreshMessages();
+    }
+  }, [curStation, curCityStations, selectedShowId, wallMode, sortNew, authorView, refreshMessages]);
+
+  const selectCityGroup = useCallback((cityName: string | null, showId?: string | null) => {
+    setAuthorView(null);
+    if (!cityName) {
+      setSelectedCity(null);
+      setSelectedShowId(null);
+      setWallMode('all');
+      setCurStation(null);
+      setCurCityStations([]);
+      setCurSwitchStations([]);
+      setScreen('map');
+      return;
+    }
+
+    const cityShows = stations
+      .filter((s) => s.cityName === cityName)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (!cityShows.length) return;
+
+    setSelectedCity(cityName);
+    setWallMode('city');
+    setCurCityStations(cityShows);
+    setCurSwitchStations([]);
+
+    if (showId) {
+      const picked = cityShows.find((s) => s.id === showId) ?? cityShows[0];
+      setCurStation(picked);
+      setSelectedShowId(picked.id);
+    } else if (cityShows.length === 1) {
+      setCurStation(cityShows[0]);
+      setSelectedShowId(cityShows[0].id);
+    } else {
+      // Multi-show city defaults to "全部 N 场"
+      setCurStation(cityShows[0]);
+      setSelectedShowId(null);
+    }
+    setScreen('wall');
+  }, [stations]);
+
+  const selectShow = useCallback((showId: string | null) => {
+    if (!showId) {
+      setSelectedShowId(null);
+      return;
+    }
+    const found = curCityStations.find((s) => s.id === showId) ?? stations.find((s) => s.id === showId);
+    if (found) {
+      setCurStation(found);
+      setSelectedCity(found.cityName);
+      setSelectedShowId(found.id);
+    }
+  }, [curCityStations, stations]);
 
   const openWall = useCallback((s: Station) => {
+    const cityShows = stations
+      .filter((item) => item.cityName === s.cityName)
+      .sort((a, b) => a.date.localeCompare(b.date));
     setAuthorView(null);
     setWallMode('city');
+    setSelectedCity(s.cityName);
     setCurStation(s);
-    setCurCityStations([s]);
+    setCurCityStations(cityShows.length ? cityShows : [s]);
+    setSelectedShowId(s.id);
     setCurSwitchStations([]);
     setScreen('wall');
-  }, []);
+  }, [stations]);
 
   const openCityWall = useCallback((s: Station, cityStations: Station[], switchStations?: Station[]) => {
+    const sorted = [...cityStations].sort((a, b) => a.date.localeCompare(b.date));
     setAuthorView(null);
     setWallMode('city');
-    const uniqueCities = new Map(cityStations.map((station) => [station.cityName, station]));
+    setSelectedCity(s.cityName);
     setCurStation(s);
-    setCurCityStations(uniqueCities.size > 1 ? [s] : cityStations);
-    setCurSwitchStations(switchStations ?? (uniqueCities.size > 1 ? [...uniqueCities.values()].sort((a, b) => b.date.localeCompare(a.date)) : []));
+    setCurCityStations(sorted.length ? sorted : [s]);
+    setSelectedShowId(sorted.length > 1 ? null : s.id);
+    setCurSwitchStations(switchStations ?? []);
     setScreen('wall');
   }, []);
 
-  const backToMap = useCallback(() => { setAuthorView(null); setScreen('map'); }, []);
+  const backToMap = useCallback(() => {
+    setAuthorView(null);
+    setScreen('map');
+  }, []);
 
   const openAllWall = useCallback(async () => {
     setAuthorView(null);
     setWallMode('all');
+    setSelectedCity(null);
+    setSelectedShowId(null);
     setCurStation(null);
     setCurCityStations([]);
     setCurSwitchStations([]);
@@ -309,7 +411,7 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
       avatar: admin ? 0 : Math.floor(Math.random() * 5) + 1,
     });
     setLoginOpen(false);
-    showToast('欢迎，' + name + (admin ? ' / 管理员' : ''));
+    showToast('欢迎，' + name + (admin ? '（管理员）' : ''));
   }, [showToast]);
 
   const logout = useCallback(async () => {
@@ -339,10 +441,11 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
     }
   }, []);
 
-  /* ===== 作者足迹视图：按昵称展示 TA 的全部留言（回复挂在原留言下） ===== */
   const openAuthorView = useCallback(async (username: string) => {
     setAuthorView(username);
     setWallMode('all');
+    setSelectedCity(null);
+    setSelectedShowId(null);
     setCurStation(null);
     setCurCityStations([]);
     setCurSwitchStations([]);
@@ -388,15 +491,12 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
     setHighlightAuthor(null);
   }, []);
 
-  /* ===== 分享深链：扫码打开后自动定位 ===== */
   useEffect(() => {
     if (deepLinkHandled.current || !deepLink) return;
-    // 站点类深链需要 stations 就绪后再定位
     if ((deepLink.messageId || deepLink.stationId) && stations.length === 0) return;
     deepLinkHandled.current = true;
     const run = async () => {
       try {
-        // 目标可能不在第一页：逐页加载直到出现（最多 20 页）
         const ensureLoaded = async (targetIds: Set<string>) => {
           let guard = 0;
           while (guard < 20) {
@@ -410,7 +510,7 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
               if (hasMoreRef.current === false && messagesRef.current.length > 0) break;
               await new Promise((resolve) => setTimeout(resolve, 80));
             }
-            if (messagesRef.current.length === before) return; // 没有更多页
+            if (messagesRef.current.length === before) return;
             guard++;
           }
         };
@@ -458,9 +558,12 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
 
   const submitMessage = useCallback(async (input: SubmitMessageInput) => {
     if (!user) throw new Error('请先登录');
-    const pickedStation = stations.find((station) => station.name === input.cityTag || station.cityName === input.cityTag);
-    const stationId = curStation?.id ?? replyTarget?.stationId ?? pickedStation?.id ?? '';
-    if (!stationId && !input.parentId) throw new Error('请先选择城市');
+    const pickedStation = input.stationId
+      ? stations.find((station) => station.id === input.stationId)
+      : stations.find((station) => station.name === input.cityTag || station.cityName === input.cityTag);
+    const stationId = input.stationId ?? pickedStation?.id ?? selectedShowId ?? curStation?.id ?? replyTarget?.stationId ?? '';
+    if (!stationId && !input.parentId) throw new Error('请先选择场次');
+    const targetStation = stations.find((s) => s.id === stationId);
     await createMessage({
       stationId,
       author: user.username,
@@ -468,7 +571,7 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
       body: input.body,
       mood: input.mood,
       rating: input.rating,
-      cityTag: input.cityTag,
+      cityTag: input.cityTag || targetStation?.name || targetStation?.cityName || '',
       image: input.images?.[0] ?? input.image ?? '',
       images: input.images ?? (input.image ? [input.image] : []),
       imageThumbs: input.imageThumbs ?? [],
@@ -487,7 +590,7 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
     setComposerOpen(false);
     setReplyTarget(null);
     showToast('已发布');
-  }, [user, curStation, replyTarget, stations, refreshMessages, refreshStations, refreshMyStats, showToast]);
+  }, [user, curStation, selectedShowId, replyTarget, stations, refreshMessages, refreshStations, refreshMyStats, showToast]);
 
   const toggleReaction = useCallback(async (messageId: string, type: ReactionType) => {
     const pendingKey = messageId + ':' + type;
@@ -543,16 +646,20 @@ export function AppProvider({ children, deepLink }: { children: ReactNode; deepL
   const value: AppContextValue = {
     booted, screen, setScreen,
     stations, refreshStations,
-    curStation, curCityStations, curSwitchStations, openWall, openCityWall, backToMap, wallMode, openAllWall, clearReplyTarget, authorView, openAuthorView,
+    curStation, curCityStations, curSwitchStations,
+    selectedCity, selectedShowId, selectCityGroup, selectShow,
+    openWall, openCityWall, backToMap, wallMode, openAllWall, clearReplyTarget, authorView, openAuthorView,
     messages, refreshMessages, loadMoreMessages, messagesHasMore, messagesLoading, messagesLoadingMore, toggleReaction, sortNew, toggleSort,
     user, login, logout,
     toast, showToast, submitMessage, replyTarget, openReplyComposer, openAdmin, footprintStationIds, myStationIds, myDiaryCount,
     highlightMessageId, highlightAuthor, clearHighlight,
-    shareMode, shareTargetMessage, openShareCard: (mode: 'page' | 'footprint' | 'message', message?: Message | null) => {
+    shareMode, shareTargetMessage,
+    openShareCard: (mode: 'page' | 'footprint' | 'message', message?: Message | null) => {
       setShareMode(mode);
       setShareTargetMessage(mode === 'message' ? (message ?? null) : null);
       setShareOpen(true);
-    }, closeShareCard: () => {
+    },
+    closeShareCard: () => {
       setShareOpen(false);
       setShareTargetMessage(null);
     },

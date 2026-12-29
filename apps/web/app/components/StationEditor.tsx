@@ -163,7 +163,10 @@ export function StationEditor(props: {
   return (
     <div className="modal active" id="station-editor">
       <div className="sheet">
-        <h3>{initial ? '编辑站点' : '新增站点'}</h3>
+        <div className="sheet-header">
+          <h3>{initial ? '编辑站点' : '新增站点'}</h3>
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">✕</button>
+        </div>
         <div className="form-grid">
           <div className="field"><label>城市名</label><input type="text" value={cityName} onChange={(e) => { setCityName(e.target.value); if (!name || name === cityName) setName(e.target.value); }} /></div>
           <div className="field"><label>行政区</label>

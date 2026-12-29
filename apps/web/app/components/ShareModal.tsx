@@ -10,7 +10,6 @@ const SHARE_BASE_URL = 'https://www.707o.cc';
 const PREVIEW_W = 270;
 const PREVIEW_H = 360;
 
-/* ===== 下载 ===== */
 function downloadCanvas(canvas: HTMLCanvasElement, filename: string) {
   const link = document.createElement('a');
   link.href = canvas.toDataURL('image/png');
@@ -22,8 +21,19 @@ function downloadCanvas(canvas: HTMLCanvasElement, filename: string) {
 
 export function ShareModal() {
   const {
-    shareOpen, setShareOpen, shareMode, shareTargetMessage, stations, messages, wallMode, curStation,
-    footprintStationIds, myStationIds, myDiaryCount, user, showToast,
+    shareOpen,
+    setShareOpen,
+    shareMode,
+    shareTargetMessage,
+    stations,
+    messages,
+    wallMode,
+    curStation,
+    footprintStationIds,
+    myStationIds,
+    myDiaryCount,
+    user,
+    showToast,
   } = useApp();
   const [mode, setMode] = useState<ShareMode>(shareMode);
   const [generating, setGenerating] = useState(false);
@@ -40,7 +50,7 @@ export function ShareModal() {
   const handleClose = useCallback(() => {
     closingRef.current = true;
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => { closingRef.current = false; setShareOpen(false); }, 250);
+    timerRef.current = setTimeout(() => { closingRef.current = false; setShareOpen(false); }, 200);
   }, [setShareOpen]);
 
   const title = mode === 'message' && shareTargetMessage
@@ -49,7 +59,6 @@ export function ShareModal() {
       ? (wallMode === 'all' ? '全站巡演日记' : `${curStation?.cityName ?? '巡演'}站日记`)
       : `${user?.username ?? '我'}的巡演足迹`;
 
-  /* ===== 构造分享卡数据（生成与实时预览共用） ===== */
   const buildShareData = useCallback((): ShareCardData => {
     if (mode === 'message' && shareTargetMessage) {
       const msg = shareTargetMessage;
@@ -99,7 +108,6 @@ export function ShareModal() {
     };
   }, [mode, shareTargetMessage, wallMode, curStation, stations, messages, user, footprintStations, myMessagesCount, title]);
 
-  /* ===== 实时预览 ===== */
   useEffect(() => {
     const canvas = previewRef.current;
     if (!canvas || !shareOpen) return;
@@ -119,7 +127,6 @@ export function ShareModal() {
     return () => { cancelled = true; };
   }, [buildShareData, shareOpen]);
 
-  /* ===== 复制深链 ===== */
   const copyLink = useCallback(async () => {
     const url = buildShareData().qrUrl ?? SHARE_BASE_URL;
     try {
@@ -130,17 +137,11 @@ export function ShareModal() {
     }
   }, [buildShareData, showToast]);
 
-  /* ===== 生成 PNG ===== */
   const generate = async () => {
     if (generating) return;
     setGenerating(true);
     try {
       await document.fonts.ready;
-      try {
-        await document.fonts.load('400 44px "Press Start 2P"');
-        await document.fonts.load('400 34px "ZCOOL KuaiLe"');
-      } catch { /* ignore */ }
-
       const canvas = document.createElement('canvas');
       canvas.width = 1080;
       canvas.height = 1440;
@@ -148,7 +149,14 @@ export function ShareModal() {
       if (!ctx) throw new Error('canvas 2d context unavailable');
 
       renderShareCard(ctx, buildShareData());
-      downloadCanvas(canvas, mode === 'message' ? 'chilichill-note-card.png' : mode === 'footprint' ? 'chilichill-footprint-card.png' : 'chilichill-share-card.png');
+      downloadCanvas(
+        canvas,
+        mode === 'message'
+          ? 'chilichill-note-card.png'
+          : mode === 'footprint'
+            ? 'chilichill-footprint-card.png'
+            : 'chilichill-share-card.png',
+      );
       showToast('分享卡已生成');
     } catch (error) {
       console.error('生成分享卡失败', error);
@@ -164,24 +172,25 @@ export function ShareModal() {
     <div className={`modal ${closingRef.current ? 'closing' : 'active'}`} id="share-modal" onClick={handleClose}>
       <div className="sheet share-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-header">
-          <div className="sheet-avatar">📤</div>
-          <h3>分享卡</h3>
-          <button className="sheet-close" onClick={handleClose} aria-label="关闭">✕</button>
+          <h3>分享巡演卡</h3>
+          <button type="button" className="sheet-close" onClick={handleClose} aria-label="关闭">✕</button>
         </div>
         <div className="login-tabs">
-          <button className={mode === 'page' ? 'on' : ''} onClick={() => setMode('page')}>当前页面</button>
-          <button className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>我的足迹</button>
+          <button type="button" className={mode === 'page' ? 'on' : ''} onClick={() => setMode('page')}>当前页面</button>
+          <button type="button" className={mode === 'footprint' ? 'on' : ''} onClick={() => setMode('footprint')}>我的足迹</button>
         </div>
         <div className="share-preview">
           <canvas ref={previewRef} width={PREVIEW_W} height={PREVIEW_H} className="share-preview-canvas" aria-label="分享卡预览" />
         </div>
         <div className="share-row">
-          <button className="link" onClick={copyLink} disabled={generating}>复制链接</button>
-          <button className="pic" onClick={generate} disabled={generating}>保存图片</button>
+          <button type="button" onClick={copyLink} disabled={generating}>复制链接</button>
+          <button type="button" onClick={generate} disabled={generating}>保存图片</button>
         </div>
         <div className="actions">
-          <button className="btn cancel" onClick={handleClose} disabled={generating}>取消</button>
-          <button className="btn post" onClick={generate} disabled={generating}>{generating ? '生成中...' : '生成 PNG'}</button>
+          <button type="button" className="btn cancel" onClick={handleClose} disabled={generating}>关闭</button>
+          <button type="button" className="btn post" onClick={generate} disabled={generating}>
+            {generating ? '生成中…' : '导出 PNG'}
+          </button>
         </div>
       </div>
     </div>

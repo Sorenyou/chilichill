@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MOODS } from '@chili/shared';
+import { MOODS, type Station } from '@chili/shared';
 import { useApp } from '../store';
+import { cleanMoodLabel } from './MessageWall';
+import { shortVenueName } from './TourMap';
 
 const MAX_IMAGES = 6;
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
@@ -121,11 +123,23 @@ async function uploadPickedImage(file: File): Promise<UploadedImage> {
 }
 
 export function Composer() {
-  const { composerOpen, setComposerOpen, stations, user, submitMessage, showToast, replyTarget, clearReplyTarget, wallMode } = useApp();
+  const {
+    composerOpen,
+    setComposerOpen,
+    stations,
+    curStation,
+    selectedShowId,
+    user,
+    submitMessage,
+    showToast,
+    replyTarget,
+    clearReplyTarget,
+  } = useApp();
+
   const [body, setBody] = useState('');
   const [mood, setMood] = useState<string | null>(null);
-  const [rating, setRating] = useState(0);
-  const [city, setCity] = useState<string | null>(null);
+  const [rating, setRating] = useState(5);
+  const [stationId, setStationId] = useState('');
   const [images, setImages] = useState<PickedImage[]>([]);
   const [uploading, setUploading] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -135,11 +149,29 @@ export function Composer() {
   const canAddImages = images.length < MAX_IMAGES;
   const imageCountText = useMemo(() => `${images.length}/${MAX_IMAGES}`, [images.length]);
 
+  const groupedStations = useMemo(() => {
+    const map = new Map<string, Station[]>();
+    for (const s of stations) {
+      const list = map.get(s.cityName);
+      if (list) list.push(s);
+      else map.set(s.cityName, [s]);
+    }
+    return [...map.entries()].map(([cityName, shows]) => ({
+      cityName,
+      shows: [...shows].sort((a, b) => a.date.localeCompare(b.date)),
+    }));
+  }, [stations]);
+
   useEffect(() => {
-    if (composerOpen) setClosing(false);
+    if (composerOpen) {
+      setClosing(false);
+      if (!replyTarget) {
+        setStationId(selectedShowId ?? curStation?.id ?? '');
+      }
+    }
     const timer = closeTimerRef.current;
     return () => { if (timer) clearTimeout(timer); };
-  }, [composerOpen]);
+  }, [composerOpen, replyTarget, selectedShowId, curStation]);
 
   if (!composerOpen && !closing) return null;
 
@@ -149,7 +181,12 @@ export function Composer() {
   };
 
   const reset = () => {
-    setBody(''); setMood(null); setRating(0); setCity(null); clearImages(); setUploading(false);
+    setBody('');
+    setMood(null);
+    setRating(5);
+    setStationId('');
+    clearImages();
+    setUploading(false);
     clearReplyTarget();
     setComposerOpen(false);
   };
@@ -188,16 +225,21 @@ export function Composer() {
     if (uploading) return;
     if (!body.trim()) { showToast('写点什么吧'); return; }
     if (!mood) { showToast('选个心情'); return; }
-    if (wallMode === 'all' && !replyTarget && !city) { showToast('请先选择城市'); return; }
+    if (!replyTarget && !stationId) { showToast('请先选择演出场次'); return; }
+
+    const picked = stations.find((s) => s.id === stationId);
     try {
       setUploading(true);
-      const uploadedImages = images.length ? await Promise.all(images.map((image) => uploadPickedImage(image.file))) : [];
+      const uploadedImages = images.length
+        ? await Promise.all(images.map((image) => uploadPickedImage(image.file)))
+        : [];
       try {
         await submitMessage({
           body: body.trim(),
           mood,
-          rating: rating || 3,
-          cityTag: city ?? replyTarget?.cityTag ?? '',
+          rating: rating || 5,
+          stationId: replyTarget ? (replyTarget.stationId ?? undefined) : stationId,
+          cityTag: replyTarget ? replyTarget.cityTag : (picked?.name || picked?.cityName || ''),
           images: uploadedImages.map((image) => image.url),
           imageThumbs: uploadedImages.map((image) => image.thumbUrl),
           parentId: replyTarget?.id ?? null,
@@ -205,8 +247,12 @@ export function Composer() {
       } catch (error) {
         throw error instanceof Error ? error : new Error('留言保存失败，请稍后重试');
       }
-      setBody(''); setMood(null); setRating(0); setCity(null); clearImages(); clearReplyTarget();
-      showToast('已发布');
+      setBody('');
+      setMood(null);
+      setRating(5);
+      setStationId('');
+      clearImages();
+      clearReplyTarget();
     } catch (error) {
       showToast(error instanceof Error ? error.message : '图片上传失败');
     } finally {
@@ -215,36 +261,94 @@ export function Composer() {
   };
 
   return (
-    <div className={`modal ${closing ? 'closing' : 'active'}`} id="composer">
-      <div className="sheet">
+    <div className={`modal ${closing ? 'closing' : 'active'}`} id="composer" onClick={reset}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-header">
-          <div className="sheet-avatar">{replyTarget ? '💬' : '✏️'}</div>
-          <h3>{replyTarget ? `回复 ${replyTarget.author}` : '写下你的日记'}</h3>
-          <button className="sheet-close" onClick={reset} aria-label="关闭">✕</button>
+          <h3>{replyTarget ? `回复 ${replyTarget.author}` : '记下这一场'}</h3>
+          <button type="button" className="sheet-close" onClick={reset} aria-label="关闭">✕</button>
         </div>
-        {replyTarget && <div className="reply-context"><span className="reply-label">回复内容</span>{replyTarget.body}</div>}
+
+        {replyTarget && (
+          <div className="reply-context">
+            <span className="reply-label">回复内容</span>
+            {replyTarget.body}
+          </div>
+        )}
+
+        {!replyTarget && (
+          <div className="field">
+            <label htmlFor="composer-station">演出场次</label>
+            <select
+              id="composer-station"
+              value={stationId}
+              onChange={(e) => setStationId(e.target.value)}
+            >
+              <option value="">选择你去的那一场…</option>
+              {groupedStations.map((group) => (
+                group.shows.length > 1 ? (
+                  <optgroup key={group.cityName} label={`${group.cityName}（${group.shows.length} 场）`}>
+                    {group.shows.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.date} · {shortVenueName(s.venue)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : (
+                  <option key={group.shows[0].id} value={group.shows[0].id}>
+                    {group.cityName} · {shortVenueName(group.shows[0].venue)}（{group.shows[0].date}）
+                  </option>
+                )
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="field">
-          <label><span className="field-icon">📝</span>留言</label>
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="今天的现场太燃了..." />
+          <label htmlFor="composer-body">{replyTarget ? '回复' : '现场记录'}</label>
+          <textarea
+            id="composer-body"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={replyTarget ? '回一句吧…' : '刚散场趁热写，哪首歌或哪位老师的物料让你舍不得走？'}
+          />
         </div>
+
         <div className="field">
-          <label><span className="field-icon">😊</span>心情</label>
+          <label>心情</label>
           <div className="row">
             {MOODS.map((m) => (
-              <div key={m} className={`mood-pick ${mood === m ? 'on' : ''}`} onClick={() => setMood(m)}>{m}</div>
+              <button
+                key={m}
+                type="button"
+                className={`mood-pick ${mood === m ? 'on' : ''}`}
+                onClick={() => setMood(m)}
+              >
+                {cleanMoodLabel(m) || m}
+              </button>
             ))}
           </div>
         </div>
+
         <div className="field">
-          <label><span className="field-icon">⭐</span>评分</label>
-          <div className="row">
+          <label>评分</label>
+          <div className="row" role="radiogroup" aria-label="评分">
             {[1, 2, 3, 4, 5].map((v) => (
-              <span key={v} className={`star-pick ${rating >= v ? 'on' : ''}`} onClick={() => setRating(v)}>★</span>
+              <span
+                key={v}
+                className={`star-pick ${rating >= v ? 'on' : ''}`}
+                onClick={() => setRating(v)}
+                role="radio"
+                aria-checked={rating === v}
+                aria-label={`${v} 星`}
+              >
+                ★
+              </span>
             ))}
           </div>
         </div>
+
         <div className="field">
-          <label><span className="field-icon">📷</span>现场图片（可选 · {imageCountText}）</label>
+          <label>现场图片（可选 · {imageCountText}）</label>
           <input
             ref={fileInputRef}
             className="file-input"
@@ -255,31 +359,38 @@ export function Composer() {
           />
           <div className="image-picker">
             {images.map((image) => (
-              <button key={image.id} type="button" className="img-slot has" style={{ backgroundImage: `url(${image.preview})` }} onClick={() => removeImage(image.id)} aria-label="移除图片">
+              <button
+                key={image.id}
+                type="button"
+                className="img-slot has"
+                style={{ backgroundImage: `url(${image.preview})` }}
+                onClick={() => removeImage(image.id)}
+                aria-label="移除图片"
+              >
                 <span className="remove-icon">×</span>
               </button>
             ))}
             {canAddImages && (
-              <button type="button" className="img-slot add-slot" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+              <button
+                type="button"
+                className="img-slot add-slot"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+              >
                 <span className="add-icon">+</span>
                 <small>添加</small>
               </button>
             )}
           </div>
         </div>
-        <div className="field">
-          <label><span className="field-icon">📍</span>城市标记</label>
-          <div className="row">
-            {stations.map((s) => (
-              <div key={s.id} className={`city-pick ${city === s.name ? 'on' : ''}`} onClick={() => setCity(s.name)}>{s.name}</div>
-            ))}
-          </div>
-        </div>
+
         <div className="composer-footer">
           <div className="auth-note">{user ? `以 ${user.username} 身份发布` : '请先登录'}</div>
           <div className="actions">
-            <button className="btn cancel" onClick={reset} disabled={uploading}>取消</button>
-            <button className="btn post" onClick={submit} disabled={uploading}>{uploading ? '上传中...' : '发布'}</button>
+            <button type="button" className="btn cancel" onClick={reset} disabled={uploading}>取消</button>
+            <button type="button" className="btn post" onClick={submit} disabled={uploading}>
+              {uploading ? '上传中…' : '发布日记'}
+            </button>
           </div>
         </div>
       </div>
